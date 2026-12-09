@@ -10,12 +10,18 @@ import {
 } from "@/components/ui/table";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
-import { getDayName, getDayColorClass, getTurnColorClass } from "@/lib/schedule-utils";
+import {
+  getDayName,
+  getDayColorClass,
+  getCellColorClass,
+  OVERRIDE_KIND_STYLES,
+} from "@/lib/schedule-utils";
+import type { ScheduleCell } from "@/lib/types";
 
 interface ScheduleTableProps {
   names: string[];
   dateRange: string[];
-  scheduleMap: Map<string, Map<string, string>>;
+  scheduleMap: Map<string, Map<string, ScheduleCell>>;
   leaveNames: Set<string>;
   isLoading: boolean;
   error: string | null;
@@ -60,7 +66,16 @@ export function ScheduleTable({
   }
 
   return (
-    <div className="overflow-auto h-full border rounded-md">
+    <div className="flex flex-col h-full gap-1">
+    <div className="flex items-center justify-end gap-3 text-[11px] text-muted-foreground">
+      {Object.entries(OVERRIDE_KIND_STYLES).map(([kind, { label, className }]) => (
+        <span key={kind} className="flex items-center gap-1">
+          <span className={cn("inline-block w-3 h-3 rounded-sm border", className)} />
+          {label}
+        </span>
+      ))}
+    </div>
+    <div className="overflow-auto flex-1 min-h-0 border rounded-md">
       <Table className="min-w-max">
         <TableHeader>
           <TableRow>
@@ -96,13 +111,14 @@ export function ScheduleTable({
                 {name}
               </TableCell>
               {dateRange.map((date) => {
-                const turn = scheduleMap.get(name)?.get(date) || "-";
+                const cell = scheduleMap.get(name)?.get(date);
+                const turn = cell?.turn || "-";
                 return (
                   <TableCell
                     key={date}
                     className={cn(
                       "text-center text-xs whitespace-nowrap px-2",
-                      getTurnColorClass(turn, date, holidays)
+                      getCellColorClass(cell, date, holidays)
                     )}
                   >
                     {turn}
@@ -113,6 +129,7 @@ export function ScheduleTable({
           ))}
         </TableBody>
       </Table>
+    </div>
     </div>
   );
 }

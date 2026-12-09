@@ -1,5 +1,5 @@
 import { eachDayOfInterval, format, getDay, parse, startOfMonth, endOfMonth, addDays } from "date-fns";
-import type { ScheduleRecord } from "./types";
+import type { ScheduleRecord, ScheduleCell, OverrideKind } from "./types";
 
 const DAY_NAMES = ["일", "월", "화", "수", "목", "금", "토"];
 const WEEKEND_HOLIDAY_TURNS = ["31", "32", "33", "34", "35", "36", "37"];
@@ -47,6 +47,24 @@ export function getTurnColorClass(turnText: string, dateString: string, holidays
   return "";
 }
 
+// 사용자가 입력한 오버레이 근무의 배경색. 기본근무 색(-100)보다 진하게 해서 구분한다.
+export const OVERRIDE_KIND_STYLES: Record<OverrideKind, { label: string; className: string }> = {
+  input: { label: "충당", className: "bg-sky-200 dark:bg-sky-700/60" },
+  swap: { label: "교체", className: "bg-orange-200 dark:bg-orange-700/60" },
+  vacation: { label: "휴가", className: "bg-red-300 dark:bg-red-700/70" },
+};
+
+export function getCellColorClass(
+  cell: ScheduleCell | undefined,
+  dateString: string,
+  holidays?: Set<string>
+): string {
+  if (cell?.kind) {
+    return OVERRIDE_KIND_STYLES[cell.kind]?.className ?? "bg-violet-200 dark:bg-violet-700/60";
+  }
+  return getTurnColorClass(cell?.turn ?? "-", dateString, holidays);
+}
+
 export function computeScheduleRange(
   monthValue: string
 ): { start: string; end: string } | null {
@@ -83,7 +101,7 @@ export function buildScheduleMap(
   searchFilter: string
 ): {
   names: string[];
-  scheduleMap: Map<string, Map<string, string>>;
+  scheduleMap: Map<string, Map<string, ScheduleCell>>;
   leaveNames: Set<string>;
 } {
   const trimmedPosition = position.trim();
@@ -95,7 +113,7 @@ export function buildScheduleMap(
       record.name.toLowerCase().includes(search)
   );
 
-  const nameMap = new Map<string, Map<string, string>>();
+  const nameMap = new Map<string, Map<string, ScheduleCell>>();
   const leaveNames = new Set<string>();
   for (const item of filtered) {
     if (!nameMap.has(item.name)) {
@@ -106,7 +124,10 @@ export function buildScheduleMap(
     }
     const dateStr = item.date ? format(new Date(item.date), "yyyy-MM-dd") : "";
     if (dateStr) {
-      nameMap.get(item.name)!.set(dateStr, item.turn);
+      nameMap.get(item.name)!.set(dateStr, {
+        turn: item.turn,
+        kind: item.override_kind ?? null,
+      });
     }
   }
 
