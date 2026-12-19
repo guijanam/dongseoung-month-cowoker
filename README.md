@@ -68,7 +68,8 @@ Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/bui
 | --- | --- |
 | `SUPABASE_URL` | 서버용 Supabase URL (없으면 `NEXT_PUBLIC_SUPABASE_URL` 폴백) |
 | `SUPABASE_SERVICE_ROLE_KEY` | 서버 전용 키. 클라이언트에 노출 금지 (없으면 anon 키 폴백) |
-| `MCP_API_KEYS` | 콤마로 구분한 Bearer API 키 목록. 미설정 시 로컬 개발만 경고와 함께 허용, production은 거부 |
+| `MCP_API_KEYS` | 콤마로 구분한 Bearer API 키 목록. 미설정 시 로컬 개발만 경고와 함께 허용, production은 거부. OAuth 로그인 키로도 쓰임 |
+| `OAUTH_SIGNING_SECRET` | (선택) OAuth 토큰 서명 비밀. 없으면 `MCP_API_KEYS`에서 파생하므로, 키를 교체하면 발급된 토큰이 모두 무효화됨 |
 | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` | 기존 프론트엔드용 |
 
 실제 키는 `.env.local`에만 넣고 커밋하지 않는다 (`.gitignore`가 `.env*`를 막고 있다).
@@ -125,11 +126,35 @@ Streamable HTTP를 지원하는 MCP 클라이언트(Claude, ChatGPT, Cursor, VS 
 }
 ```
 
+### OAuth 인증 (모바일 앱 커스텀 커넥터용)
+
+Claude/ChatGPT/Gemini 모바일 앱은 API 키 헤더 입력란이 없고 OAuth만 지원하므로,
+MCP Authorization 스펙(2025-06-18)에 맞춘 OAuth 2.1을 API 키 방식과 병행한다.
+로그인 수단은 발급받은 API 키 입력이다. DB 없는 stateless 구현으로,
+토큰은 HMAC 서명 JWT(HS256)다 (`lib/mcp/oauth.ts`).
+
+| 엔드포인트 | 설명 |
+| --- | --- |
+| `GET /.well-known/oauth-protected-resource` | RFC 9728 메타데이터 (`/api/mcp` 경로 변형도 지원) |
+| `GET /.well-known/oauth-authorization-server` | RFC 8414 메타데이터 |
+| `POST /api/oauth/register` | Dynamic Client Registration. 저장 없이 client_id 발급 (public client, PKCE 필수) |
+| `GET /api/oauth/authorize` | API 키 입력 로그인 페이지 |
+| `POST /api/oauth/authorize` | 키 검증 후 authorization code(5분)를 redirect |
+| `POST /api/oauth/token` | code 교환(PKCE S256 검증) / refresh_token 갱신(회전) |
+
+- access_token 1시간, refresh_token 30일. stateless라 refresh 회전 후에도
+  옛 토큰은 만료까지 유효하다 (서버 폐기 불가).
+- `/api/mcp`는 Bearer에 API 키 또는 OAuth access_token 둘 다 받는다.
+  401 응답에는 `WWW-Authenticate: Bearer resource_metadata="..."`가 붙어
+  클라이언트 디스커버리가 동작한다.
+- redirect_uri는 https만 허용한다 (localhost만 http 예외).
+- `client_secret_post` 클라이언트(Gemini 등)용으로 등록 시 client_id에서
+  파생한 secret을 발급하고 token 교환 때 검증한다.
+
 ### 남은 결정·다음 단계
 
 - **조회 범위**: 전체 동료 조회 허용 여부, 본인만/직종 내 등 범위 확정 필요
 - **키 발급·전달**: 누가 발급하고 어떻게 전달·회수할지 (현재는 env 목록 방식)
-- **OAuth**: API 키와 병행하기로 결정됨. 로그인 수단(자체 계정 vs 기존 계정 연동) 미정
 - **anon 키/RLS 점검**: `dia`, `holidays`, RPC가 anon 키로 직접 읽히는지 확인하고,
   읽힌다면 RLS/RPC 권한을 조인 뒤 service role로만 접근하게 해야 한다
 - 대체공휴일이 `holidays` 테이블에 포함되는지 데이터로 확인 필요

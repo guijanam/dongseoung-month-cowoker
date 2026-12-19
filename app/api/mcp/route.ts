@@ -1,8 +1,13 @@
 // Streamable HTTP MCP 엔드포인트 (JSON-RPC 2.0, 의존성 없는 구현)
 // 프로토타입: stateless 모드. 세션/SSE 없이 POST 요청-응답만 처리한다.
-import { timingSafeEqual } from "crypto";
+// 인증: Bearer에 API 키(MCP_API_KEYS) 또는 OAuth access_token (lib/mcp/oauth.ts).
 import { supabaseDataSource } from "@/lib/mcp/data";
 import { TOOL_DEFS, callTool } from "@/lib/mcp/tools";
+import {
+  checkBearer,
+  originFromRequest,
+  wwwAuthenticateHeader,
+} from "@/lib/mcp/oauth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -10,32 +15,18 @@ export const dynamic = "force-dynamic";
 const SUPPORTED_PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const SERVER_INFO = { name: "dongseoung-schedule-mcp", version: "0.1.0" };
 
-// ---------- 인증: MCP_API_KEYS(콤마 구분) Bearer 검사 ----------
-
-function checkAuth(req: Request): { ok: boolean; status?: number; message?: string } {
-  const configured = (process.env.MCP_API_KEYS ?? "")
-    .split(",")
-    .map((k) => k.trim())
-    .filter(Boolean);
-
-  if (configured.length === 0) {
-    if (process.env.NODE_ENV === "production") {
-      return { ok: false, status: 503, message: "MCP_API_KEYS가 설정되지 않아 production에서는 거부합니다." };
-    }
-    console.warn("[mcp] MCP_API_KEYS 미설정: 로컬 개발 모드로 인증 없이 허용합니다.");
-    return { ok: true };
+function authFailure(req: Request): Response | null {
+  const auth = checkBearer(req);
+  if (auth.ok) return null;
+  const headers: Record<string, string> = {};
+  if (auth.status === 401) {
+    // MCP 클라이언트가 OAuth 디스커버리를 시작할 수 있게 메타데이터 위치를 알린다.
+    headers["WWW-Authenticate"] = wwwAuthenticateHeader(originFromRequest(req));
   }
-
-  const header = req.headers.get("authorization") ?? "";
-  const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
-  if (!token) return { ok: false, status: 401, message: "Bearer API 키가 필요합니다." };
-
-  const tokenBuf = Buffer.from(token);
-  const matched = configured.some((key) => {
-    const keyBuf = Buffer.from(key);
-    return keyBuf.length === tokenBuf.length && timingSafeEqual(keyBuf, tokenBuf);
+  return Response.json(rpcError(null, -32001, auth.message), {
+    status: auth.status,
+    headers,
   });
-  return matched ? { ok: true } : { ok: false, status: 401, message: "유효하지 않은 API 키입니다." };
 }
 
 // ---------- JSON-RPC 처리 ----------
@@ -107,13 +98,8 @@ async function handleOne(req: JsonRpcRequest): Promise<object | null> {
 }
 
 export async function POST(req: Request): Promise<Response> {
-  const auth = checkAuth(req);
-  if (!auth.ok) {
-    return Response.json(
-      rpcError(null, -32001, auth.message ?? "인증 실패"),
-      { status: auth.status ?? 401 }
-    );
-  }
+  const failure = authFailure(req);
+  if (failure) return failure;
 
   let body: unknown;
   try {
@@ -132,7 +118,10 @@ export async function POST(req: Request): Promise<Response> {
   return Response.json(Array.isArray(body) ? responses : responses[0]);
 }
 
-export async function GET(): Promise<Response> {
+export async function GET(req: Request): Promise<Response> {
+  // 인증 없는 GET 프로브에도 401 + WWW-Authenticate를 돌려줘 디스커버리를 돕는다.
+  const failure = authFailure(req);
+  if (failure) return failure;
   return Response.json(
     rpcError(null, -32000, "이 프로토타입은 stateless POST만 지원합니다 (SSE 없음)."),
     { status: 405 }
